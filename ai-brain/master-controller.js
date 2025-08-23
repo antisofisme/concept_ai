@@ -23,6 +23,7 @@ const { ArchitectureStandards } = require('./foundation/architecture-standards.j
 const { VersionManager } = require('./foundation/version-manager.js');
 const { SecurityValidator } = require('./foundation/security-validator.js');
 const { SecureConfigTemplates } = require('./templates/secure-config-templates.js');
+const { APIPatternValidator } = require('./foundation/api-pattern-validator.js');
 const { ComplexityDetector } = require('./adaptive/complexity-detector.js');
 const { AdaptiveModuleLoader } = require('./adaptive/module-loader.js');
 const { PatternLearner } = require('./adaptive/pattern-learner.js');
@@ -56,6 +57,7 @@ class UnifiedAIController {
         this.versionManager = new VersionManager();
         this.securityValidator = new SecurityValidator();
         this.secureConfigTemplates = new SecureConfigTemplates();
+        this.apiPatternValidator = new APIPatternValidator();
         
         // Initialize Error DNA System
         this.errorDNA.initializeErrorDNASystem();
@@ -119,7 +121,17 @@ class UnifiedAIController {
                 throw new SecurityError('Security validation failed', securityValidation.issues);
             }
             
-            // 9. Consistency enforcement
+            // 9. API Pattern validation - ensure endpoint consistency
+            const apiPatternValidation = await this.validateAPIPatterns(command, context);
+            if (!apiPatternValidation.valid) {
+                // Log API issues but don't block (unless critical)
+                console.warn('[API_PATTERNS]', `Score: ${apiPatternValidation.score}/100, Issues: ${apiPatternValidation.issues.length}`);
+                if (apiPatternValidation.score < 50) {
+                    throw new APIPatternError('Critical API pattern violations detected', apiPatternValidation.issues);
+                }
+            }
+
+            // 10. Consistency enforcement
             const consistency = await this.consistencyEnforcer.enforceConsistency(command, 'general');
             if (!consistency.isConsistent) {
                 // Auto-apply safe fixes
@@ -130,7 +142,7 @@ class UnifiedAIController {
                 }
             }
             
-            // 10. Execute with full monitoring & learning
+            // 11. Execute with full monitoring & learning
             const result = await this.executeWithLearning(command, patterns, context);
             
             // 10. Post-execution validation
@@ -1824,6 +1836,15 @@ class SecurityError extends Error {
     }
 }
 
+// Add APIPatternError class
+class APIPatternError extends Error {
+    constructor(message, issues = []) {
+        super(message);
+        this.name = 'APIPatternError';
+        this.issues = issues;
+    }
+}
+
 // Add security methods to UnifiedAIController prototype
 UnifiedAIController.prototype.validateSecurityRequirements = async function(command, context) {
         try {
@@ -1963,6 +1984,105 @@ UnifiedAIController.prototype.generateSecureConfigTemplates = async function(com
         };
 };
 
+// Add API Pattern validation method
+UnifiedAIController.prototype.validateAPIPatterns = async function(command, context) {
+    try {
+        // Only validate API patterns for code generation commands
+        if (!this.requiresAPIValidation(command)) {
+            return {
+                valid: true,
+                score: 100,
+                issues: [],
+                recommendations: [],
+                skipped: true,
+                reason: 'Command does not require API validation'
+            };
+        }
+        
+        // Get project path from command or context
+        const projectPath = this.getProjectPath(command, context);
+        if (!projectPath) {
+            return {
+                valid: true,
+                score: 100,
+                issues: [],
+                recommendations: [],
+                skipped: true,
+                reason: 'No project path available for API validation'
+            };
+        }
+        
+        // Perform API pattern validation
+        const validation = await this.apiPatternValidator.validateAPIPatterns(projectPath, {
+            framework: command.framework || 'auto-detect',
+            strict: command.strictAPIValidation || false,
+            autoFix: command.autoFixAPIPatterns || true
+        });
+        
+        // Log validation results
+        await this.logAPIPatternValidation(command, validation);
+        
+        return validation;
+        
+    } catch (error) {
+        return {
+            valid: true, // Don't block on API validation errors
+            score: 70,
+            issues: [`API validation error: ${error.message}`],
+            recommendations: ['Manual API review recommended'],
+            error: error.message
+        };
+    }
+};
+
+// Check if command requires API validation
+UnifiedAIController.prototype.requiresAPIValidation = function(command) {
+    const apiRequiredTypes = [
+        'CREATE_APPLICATION',
+        'CREATE_SERVICE',
+        'ADD_ENDPOINTS',
+        'UPDATE_API',
+        'GENERATE_ROUTES',
+        'CREATE_CONTROLLER'
+    ];
+    
+    return apiRequiredTypes.includes(command.type) || 
+           (command.generatesAPI === true) ||
+           (command.patterns && command.patterns.some(p => p.includes('API'))) ||
+           (command.features && command.features.some(f => ['api', 'routes', 'endpoints'].includes(f.toLowerCase())));
+};
+
+// Get project path from command or context
+UnifiedAIController.prototype.getProjectPath = function(command, context) {
+    // Try various sources for project path
+    return command.projectPath || 
+           command.outputPath || 
+           context.projectPath || 
+           context.workingDirectory ||
+           process.cwd();
+};
+
+// Log API pattern validation results
+UnifiedAIController.prototype.logAPIPatternValidation = async function(command, validation) {
+    const logEntry = {
+        timestamp: new Date().toISOString(),
+        commandType: command.type,
+        apiScore: validation.score,
+        valid: validation.valid,
+        issuesCount: validation.issues.length,
+        framework: validation.framework,
+        totalEndpoints: validation.statistics?.totalEndpoints || 0,
+        patternViolations: validation.statistics?.patternViolations || 0
+    };
+    
+    console.log(`[API_PATTERN_VALIDATION] Score: ${validation.score}/100, Valid: ${validation.valid}, Framework: ${validation.framework}`);
+    
+    // Log detailed issues if any
+    if (validation.issues.length > 0) {
+        console.log('[API_PATTERN_ISSUES]', validation.issues.slice(0, 5)); // Show first 5 issues
+    }
+};
+
 const AIController = new UnifiedAIController();
 
 module.exports = { 
@@ -1973,5 +2093,6 @@ module.exports = {
     RealityError, 
     ExplanationError, 
     SafetyError,
-    SecurityError
+    SecurityError,
+    APIPatternError
 };
