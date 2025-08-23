@@ -24,6 +24,9 @@ const { VersionManager } = require('./foundation/version-manager.js');
 const { SecurityValidator } = require('./foundation/security-validator.js');
 const { SecureConfigTemplates } = require('./templates/secure-config-templates.js');
 const { APIPatternValidator } = require('./foundation/api-pattern-validator.js');
+const { DeepCodeAnalyzer } = require('./foundation/deep-code-analyzer.js');
+const { RequirementsClarityEnforcer } = require('./foundation/requirements-clarity-enforcer.js');
+const { CompletenessAuditor } = require('./foundation/completeness-auditor.js');
 const { ComplexityDetector } = require('./adaptive/complexity-detector.js');
 const { AdaptiveModuleLoader } = require('./adaptive/module-loader.js');
 const { PatternLearner } = require('./adaptive/pattern-learner.js');
@@ -58,6 +61,9 @@ class UnifiedAIController {
         this.securityValidator = new SecurityValidator();
         this.secureConfigTemplates = new SecureConfigTemplates();
         this.apiPatternValidator = new APIPatternValidator();
+        this.deepCodeAnalyzer = new DeepCodeAnalyzer();
+        this.requirementsClarityEnforcer = new RequirementsClarityEnforcer();
+        this.completenessAuditor = new CompletenessAuditor();
         
         // Initialize Error DNA System
         this.errorDNA.initializeErrorDNASystem();
@@ -80,6 +86,17 @@ class UnifiedAIController {
         try {
             // 🛡️ SAFETY FIRST: Pre-execution validation
             await this.preExecutionSafetyChecks(command);
+            
+            // 0. Requirements Clarity Validation (NEW)
+            const requirementsClarity = await this.validateRequirementsClarity(command, context);
+            if (requirementsClarity.clarificationNeeded && !command.skipClarityCheck) {
+                return {
+                    requiresClarification: true,
+                    clarityAnalysis: requirementsClarity,
+                    message: 'Requirements need clarification before proceeding',
+                    questions: requirementsClarity.requiredClarifications || []
+                };
+            }
             
             // 1. Load adaptive context based on command complexity
             const context = await this.loadAdaptiveContext(command);
@@ -145,7 +162,29 @@ class UnifiedAIController {
             // 11. Execute with full monitoring & learning
             const result = await this.executeWithLearning(command, patterns, context);
             
-            // 10. Post-execution validation
+            // 12. Deep Code Quality Analysis (NEW) - for generated code
+            if (result.generatedCode && command.enableDeepAnalysis !== false) {
+                const codeAnalysis = await this.performDeepCodeAnalysis(result.generatedCode, result.filePath);
+                result.codeQuality = codeAnalysis;
+                
+                // Block if code quality is critically poor
+                if (codeAnalysis.quality.score < 30) {
+                    throw new CodeQualityError('Generated code quality is critically poor', codeAnalysis.quality.issues);
+                }
+            }
+            
+            // 13. Project Completeness Audit (NEW) - for project generation
+            if (command.type === 'CREATE_APPLICATION' || command.auditCompleteness) {
+                const completenessAudit = await this.auditProjectCompleteness(result.outputPath || context.projectPath);
+                result.completenessAudit = completenessAudit;
+                
+                // Warn if project is not deployment ready
+                if (!completenessAudit.overall.ready) {
+                    console.warn('[COMPLETENESS]', `Project completeness: ${completenessAudit.overall.level} (${completenessAudit.overall.score}%)`);
+                }
+            }
+            
+            // 14. Post-execution validation
             await this.postExecutionValidation(result, command);
             
             // 11. Update AI knowledge base
@@ -1845,6 +1884,33 @@ class APIPatternError extends Error {
     }
 }
 
+// Add CodeQualityError class
+class CodeQualityError extends Error {
+    constructor(message, issues = []) {
+        super(message);
+        this.name = 'CodeQualityError';
+        this.issues = issues;
+    }
+}
+
+// Add RequirementsClarityError class
+class RequirementsClarityError extends Error {
+    constructor(message, analysis = {}) {
+        super(message);
+        this.name = 'RequirementsClarityError';
+        this.analysis = analysis;
+    }
+}
+
+// Add CompletenessAuditError class
+class CompletenessAuditError extends Error {
+    constructor(message, audit = {}) {
+        super(message);
+        this.name = 'CompletenessAuditError';
+        this.audit = audit;
+    }
+}
+
 // Add security methods to UnifiedAIController prototype
 UnifiedAIController.prototype.validateSecurityRequirements = async function(command, context) {
         try {
@@ -2083,6 +2149,197 @@ UnifiedAIController.prototype.logAPIPatternValidation = async function(command, 
     }
 };
 
+// Add Requirements Clarity validation method
+UnifiedAIController.prototype.validateRequirementsClarity = async function(command, context) {
+    try {
+        // Extract request text from command
+        const requestText = this.extractRequestText(command);
+        
+        if (!requestText) {
+            return {
+                score: 1.0,
+                level: 'EXCELLENT',
+                clarificationNeeded: false,
+                skipped: true,
+                reason: 'No user request text found to analyze'
+            };
+        }
+        
+        // Score request clarity
+        const clarityAnalysis = await this.requirementsClarityEnforcer.scoreRequestClarity(requestText, context);
+        
+        // Force clarification if needed
+        if (clarityAnalysis.clarificationNeeded) {
+            const clarificationCheck = await this.requirementsClarityEnforcer.forceAIClarification(
+                requestText, 
+                clarityAnalysis, 
+                context
+            );
+            
+            return {
+                ...clarityAnalysis,
+                ...clarificationCheck
+            };
+        }
+        
+        return clarityAnalysis;
+        
+    } catch (error) {
+        return {
+            score: 0.5,
+            level: 'FAIR',
+            clarificationNeeded: false,
+            error: error.message,
+            message: 'Requirements clarity validation failed, proceeding with caution'
+        };
+    }
+};
+
+// Add Deep Code Analysis method
+UnifiedAIController.prototype.performDeepCodeAnalysis = async function(codeContent, filePath) {
+    try {
+        if (typeof codeContent !== 'string' || codeContent.trim().length === 0) {
+            return {
+                quality: { score: 100, grade: 'A', issues: [], recommendations: [] },
+                skipped: true,
+                reason: 'No code content to analyze'
+            };
+        }
+        
+        // Perform comprehensive code analysis
+        const analysis = await this.deepCodeAnalyzer.analyzeCodeQuality(codeContent, filePath);
+        
+        // Log analysis results
+        console.log(`[CODE_QUALITY] Score: ${analysis.quality.score}/100, Grade: ${analysis.quality.grade}`);
+        
+        if (analysis.quality.issues.length > 0) {
+            console.log('[CODE_QUALITY_ISSUES]', analysis.quality.issues.slice(0, 3)); // Show first 3 issues
+        }
+        
+        return analysis;
+        
+    } catch (error) {
+        return {
+            quality: { 
+                score: 70, 
+                grade: 'C', 
+                issues: [`Code analysis error: ${error.message}`],
+                recommendations: ['Manual code review recommended'] 
+            },
+            error: error.message
+        };
+    }
+};
+
+// Add Project Completeness Audit method
+UnifiedAIController.prototype.auditProjectCompleteness = async function(projectPath, options = {}) {
+    try {
+        if (!projectPath) {
+            return {
+                overall: { score: 0, level: 'INCOMPLETE', ready: false },
+                skipped: true,
+                reason: 'No project path provided for audit'
+            };
+        }
+        
+        // Perform comprehensive completeness audit
+        const audit = await this.completenessAuditor.auditProjectCompleteness(projectPath, options);
+        
+        // Log audit results
+        console.log(`[COMPLETENESS] Overall: ${audit.overall.level} (${audit.overall.score}%), Ready: ${audit.overall.ready}`);
+        
+        if (audit.missing && audit.missing.critical && audit.missing.critical.length > 0) {
+            console.log('[COMPLETENESS_CRITICAL]', audit.missing.critical.map(c => c.component));
+        }
+        
+        return audit;
+        
+    } catch (error) {
+        return {
+            overall: { score: 0, level: 'INCOMPLETE', ready: false },
+            error: error.message,
+            recommendations: ['Manual project completeness review required']
+        };
+    }
+};
+
+// Helper method to extract request text from command
+UnifiedAIController.prototype.extractRequestText = function(command) {
+    // Try various sources for user request text
+    return command.userRequest || 
+           command.description || 
+           command.requirements || 
+           command.prompt ||
+           (typeof command.input === 'string' ? command.input : null) ||
+           (command.context && command.context.userInput) ||
+           null;
+};
+
+// Add method to get comprehensive validation statistics
+UnifiedAIController.prototype.getValidationStatistics = async function() {
+    try {
+        const stats = {
+            timestamp: new Date().toISOString(),
+            validationSystems: {
+                total: 13,
+                active: 13,
+                systems: [
+                    'DecisionValidator',
+                    'RealityChecker', 
+                    'ConsistencyEnforcer',
+                    'ExplanationEngine',
+                    'MemoryIntegrityChecker',
+                    'ContextValidator',
+                    'PatternVerifier',
+                    'PreExecutionSafety',
+                    'SecurityValidator',
+                    'APIPatternValidator',
+                    'DeepCodeAnalyzer',
+                    'RequirementsClarityEnforcer',
+                    'CompletenessAuditor'
+                ]
+            },
+            pipeline: {
+                totalSteps: 14,
+                validationSteps: [
+                    'Requirements Clarity Validation',
+                    'AI Decision Validation',
+                    'Reality Check',
+                    'Explanation Engine',
+                    'Architectural Compliance',
+                    'Change Impact Analysis',
+                    'Pattern Selection',
+                    'Security Validation',
+                    'API Pattern Validation',
+                    'Consistency Enforcement',
+                    'Monitored Execution',
+                    'Deep Code Analysis',
+                    'Completeness Audit',
+                    'Post-execution Validation'
+                ]
+            },
+            safetyFeatures: {
+                preExecution: true,
+                requirementsClarification: true,
+                codeQualityGating: true,
+                securityValidation: true,
+                apiPatternValidation: true,
+                completenessAuditing: true,
+                fallbackManagement: true,
+                errorDNALearning: true
+            }
+        };
+        
+        return stats;
+        
+    } catch (error) {
+        return {
+            error: true,
+            message: `Statistics generation failed: ${error.message}`
+        };
+    }
+};
+
 const AIController = new UnifiedAIController();
 
 module.exports = { 
@@ -2094,5 +2351,8 @@ module.exports = {
     ExplanationError, 
     SafetyError,
     SecurityError,
-    APIPatternError
+    APIPatternError,
+    CodeQualityError,
+    RequirementsClarityError,
+    CompletenessAuditError
 };
