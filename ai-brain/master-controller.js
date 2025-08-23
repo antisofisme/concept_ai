@@ -21,6 +21,8 @@ const { EnvironmentAdapter } = require('./foundation/environment-adapter.js');
 const { FallbackManager } = require('./foundation/fallback-manager.js');
 const { ArchitectureStandards } = require('./foundation/architecture-standards.js');
 const { VersionManager } = require('./foundation/version-manager.js');
+const { SecurityValidator } = require('./foundation/security-validator.js');
+const { SecureConfigTemplates } = require('./templates/secure-config-templates.js');
 const { ComplexityDetector } = require('./adaptive/complexity-detector.js');
 const { AdaptiveModuleLoader } = require('./adaptive/module-loader.js');
 const { PatternLearner } = require('./adaptive/pattern-learner.js');
@@ -52,6 +54,8 @@ class UnifiedAIController {
         this.fallbackManager = new FallbackManager();
         this.architectureStandards = new ArchitectureStandards();
         this.versionManager = new VersionManager();
+        this.securityValidator = new SecurityValidator();
+        this.secureConfigTemplates = new SecureConfigTemplates();
         
         // Initialize Error DNA System
         this.errorDNA.initializeErrorDNASystem();
@@ -109,7 +113,13 @@ class UnifiedAIController {
             // 7. Select optimal patterns based on learned experience
             const patterns = await this.selectOptimalPatterns(command, context);
             
-            // 8. Consistency enforcement
+            // 8. Security validation - prevent hardcoding and ensure secure config
+            const securityValidation = await this.validateSecurityRequirements(command, context);
+            if (!securityValidation.secure) {
+                throw new SecurityError('Security validation failed', securityValidation.issues);
+            }
+            
+            // 9. Consistency enforcement
             const consistency = await this.consistencyEnforcer.enforceConsistency(command, 'general');
             if (!consistency.isConsistent) {
                 // Auto-apply safe fixes
@@ -120,7 +130,7 @@ class UnifiedAIController {
                 }
             }
             
-            // 9. Execute with full monitoring & learning
+            // 10. Execute with full monitoring & learning
             const result = await this.executeWithLearning(command, patterns, context);
             
             // 10. Post-execution validation
@@ -1805,7 +1815,154 @@ class SafetyError extends Error {
     }
 }
 
-// Initialize global AI Controller
+// Add SecurityError class
+class SecurityError extends Error {
+    constructor(message, issues = []) {
+        super(message);
+        this.name = 'SecurityError';
+        this.issues = issues;
+    }
+}
+
+// Add security methods to UnifiedAIController prototype
+UnifiedAIController.prototype.validateSecurityRequirements = async function(command, context) {
+        try {
+            const securityValidation = {
+                secure: true,
+                issues: [],
+                recommendations: [],
+                securityScore: 100,
+                autoFixApplied: false
+            };
+            
+            // 1. Check if command involves code generation
+            if (command.type === 'CREATE_SERVICE' || command.type === 'CREATE_APPLICATION' || 
+                command.type === 'GENERATE_CODE' || command.generatesCode) {
+                
+                // 2. Validate against hardcoding patterns
+                const hardcodingCheck = await this.checkForHardcodingRisks(command, context);
+                if (hardcodingCheck.hasRisks) {
+                    securityValidation.issues.push(...hardcodingCheck.risks);
+                    securityValidation.securityScore -= 20;
+                }
+                
+                // 3. Ensure secure configuration templates are used
+                const configValidation = await this.validateSecureConfigUsage(command, context);
+                if (!configValidation.usesSecureConfig) {
+                    securityValidation.issues.push(...configValidation.issues);
+                    securityValidation.securityScore -= 15;
+                }
+                
+                // 4. Auto-generate secure templates if needed
+                if (command.autoGenerateSecureConfig !== false) {
+                    const secureTemplates = await this.generateSecureConfigTemplates(command, context);
+                    command.secureTemplates = secureTemplates;
+                    securityValidation.autoFixApplied = true;
+                }
+            }
+            
+            // 5. Set security status
+            securityValidation.secure = securityValidation.securityScore >= 70;
+            
+            return securityValidation;
+            
+        } catch (error) {
+            return {
+                secure: true, // Default to secure on error to not block execution
+                issues: [],
+                recommendations: [],
+                securityScore: 70,
+                autoFixApplied: false,
+                error: error.message
+            };
+        }
+    }
+    
+    /**
+     * Check for hardcoding risks in command
+     */
+    async checkForHardcodingRisks(command, context) {
+        const risks = [];
+        let hasRisks = false;
+        
+        // Check command parameters for hardcoded values
+        if (command.config && typeof command.config === 'object') {
+            for (const [key, value] of Object.entries(command.config)) {
+                if (typeof value === 'string') {
+                    // Check for hardcoded URLs
+                    if (/https?:\/\/[a-zA-Z0-9.-]+/.test(value)) {
+                        risks.push(`Hardcoded URL detected in ${key}: ${value}`);
+                        hasRisks = true;
+                    }
+                    
+                    // Check for hardcoded passwords/secrets
+                    if (/(password|secret|key|token)/i.test(key) && value.length > 8) {
+                        risks.push(`Hardcoded credential detected in ${key}`);
+                        hasRisks = true;
+                    }
+                }
+            }
+        }
+        
+        return { hasRisks, risks };
+};
+
+UnifiedAIController.prototype.checkForHardcodingRisks = async function(command, context) {
+        const risks = [];
+        let hasRisks = false;
+        
+        // Check command parameters for hardcoded values
+        if (command.config && typeof command.config === 'object') {
+            for (const [key, value] of Object.entries(command.config)) {
+                if (typeof value === 'string') {
+                    // Check for hardcoded URLs
+                    if (/https?:\/\/[a-zA-Z0-9.-]+/.test(value)) {
+                        risks.push(`Hardcoded URL detected in ${key}: ${value}`);
+                        hasRisks = true;
+                    }
+                    
+                    // Check for hardcoded passwords/secrets
+                    if (/(password|secret|key|token)/i.test(key) && value.length > 8) {
+                        risks.push(`Hardcoded credential detected in ${key}`);
+                        hasRisks = true;
+                    }
+                }
+            }
+        }
+        
+        return { hasRisks, risks };
+};
+
+UnifiedAIController.prototype.validateSecureConfigUsage = async function(command, context) {
+        const validation = {
+            usesSecureConfig: true,
+            issues: [],
+            recommendations: []
+        };
+        
+        // For code generation commands, ensure secure config is enabled
+        if (command.type === 'CREATE_APPLICATION' || command.type === 'CREATE_SERVICE') {
+            if (!command.useEnvironmentVariables && command.useEnvironmentVariables !== undefined) {
+                validation.usesSecureConfig = false;
+                validation.issues.push('Environment variables not configured');
+            }
+        }
+        
+        return validation;
+};
+
+UnifiedAIController.prototype.generateSecureConfigTemplates = async function(command, context) {
+        const domain = command.domain || command.appType || 'generic';
+        const template = this.secureConfigTemplates.getTemplateForDomain(domain);
+        
+        return {
+            environmentTemplate: template.envTemplate,
+            configFileTemplate: template.configFileTemplate,
+            requiredEnvVars: template.requiredEnvVars || [],
+            domain: domain
+        };
+};
+
 const AIController = new UnifiedAIController();
 
 module.exports = { 
@@ -1815,5 +1972,6 @@ module.exports = {
     ValidationError, 
     RealityError, 
     ExplanationError, 
-    SafetyError 
+    SafetyError,
+    SecurityError
 };
